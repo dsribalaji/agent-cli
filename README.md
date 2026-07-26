@@ -33,7 +33,10 @@ Clone the repo:
 ```bash
 git clone https://github.com/hexsecteam/worm-gpt
 cd worm-gpt
-python3 wormgpt.py
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python3 ai.py
 ```
 
 ## 🔑 Set Your API Key
@@ -56,7 +59,8 @@ Or manually edit the config file:
 ## 🧠 Usage Example
 
 ```
-python3 wormgpt.py
+source .venv/bin/activate
+python3 ai.py
 ```
 
 ## Menu will appear:
