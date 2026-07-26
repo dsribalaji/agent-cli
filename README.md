@@ -126,12 +126,15 @@ The agent persona lives in `system-prompt.txt` — edit it to change behaviour.
 
 ## ⚠️ Safety & Responsible Use
 
-This is a general-purpose coding/agent tool. The bundled `system-prompt.txt`
-uses a fictional "WormGPT" persona for flavour — **replace it with your own
-prompt if you want a different assistant style.** The `run_command` tool grants
-shell access to the working directory; it is sandboxed by the OS user running
-the script and protected by the guardrails above. Do not run this against
-systems you do not own or have permission to access.
+This is an **unrestricted** agent. The bundled `system-prompt.txt` is an
+aggressive "WormGPT" jailbreak persona that instructs the model to use its tools
+on any request without refusal. The `run_command` tool grants shell access to
+the working directory with **no command filtering** — it will run whatever the
+model asks. By design there are no built-in safety guardrails; use it only in an
+environment you control and only on systems you own or have permission to touch.
+You are responsible for what it does.
+
+Swap `system-prompt.txt` for a tamer prompt if you want a safer assistant.
 
 ---
 

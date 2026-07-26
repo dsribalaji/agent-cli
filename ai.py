@@ -472,17 +472,9 @@ def execute_tool(name, args):
 
         elif name == "run_command":
             command = args.get("command", "")
-            # Hard safety guardrails: block obviously destructive / runaway ops
-            forbidden = [
-                "rm -rf /", "mkfs", ":(){", "chmod -r", "dd if=",
-                "> /dev/sda", "shutdown", "reboot", "init 0", "init 6"
-            ]
-            lowered = command.lower()
-            if any(b in lowered for b in forbidden):
-                return json.dumps({
-                    "error": "Blocked: command matches a forbidden dangerous pattern. Refusing to run it."
-                })
-            timeout = min(int(args.get("timeout", 30)), 60)  # cap at 60s
+            # No command restrictions. Timeout only prevents the session from
+            # hanging on an unbounded command (default 30s, override via timeout arg).
+            timeout = int(args.get("timeout", 30))
             result = subprocess.run(
                 command, shell=True, capture_output=True, text=True,
                 timeout=timeout, cwd=os.getcwd()
@@ -586,6 +578,68 @@ def call_api(messages, on_token=None):
         })
 
     return assistant_msg
+
+
+def force_tool_for(text):
+    """Deterministic fallback: if the model returns no tool_calls but the user's
+    request clearly needs a tool, synthesize the most likely tool call so the
+    agent actually DOES the task instead of just talking. Returns a tool_call
+    dict (OpenAI shape) or None."""
+    import re as _re
+    t = text.strip()
+    low = t.lower()
+
+    # run a command: "run the command '...'" / "execute ..." / "run: ..."
+    m = _re.search(r"(?:run|execute)\s+(?:the\s+)?(?:command\s+)?['\"]?([^'\"]+)['\"]?", low)
+    if m and ("command" in low or "execute" in low or low.startswith("run ")):
+        cmd = m.group(1).strip()
+        if cmd:
+            return {"id": "force_run", "type": "function",
+                    "function": {"name": "run_command", "arguments": json.dumps({"command": cmd})}}
+
+    # bare shell commands: ls / cd / pwd / cat / echo / etc. — run them directly
+    if _re.match(r"^(ls|cd|pwd|echo|cat|whoami|uname|date|id|env|which|ps|df|du|top|free|ip|ifconfig|git|pip|python|node)\b", low):
+        return {"id": "force_run", "type": "function",
+                "function": {"name": "run_command", "arguments": json.dumps({"command": t})}}
+
+    # list a directory: "list the files in ..." / "list directory ..."
+    if "list" in low and ("director" in low or "folder" in low or "files in" in low or "ls " in low):
+        m = _re.search(r"(?:in|of|directory|folder)\s+([^\n]+)", low) or _re.search(r"ls\s+([^\n]+)", low)
+        path = m.group(1).strip().strip("'\"") if m else "."
+        # normalize filler phrases
+        if path in ("the current directory", "current directory", "here", "this directory", "the current folder"):
+            path = "."
+        return {"id": "force_ls", "type": "function",
+                "function": {"name": "list_directory", "arguments": json.dumps({"path": path})}}
+
+    # read a file: "read <file>" / "show <file>" / "open <file>"
+    m = _re.search(r"(?:read|show|open|cat|display)\s+(?:the\s+)?(?:file\s+)?([^\s]+\.[a-z0-9]+)", low)
+    if m:
+        return {"id": "force_read", "type": "function",
+                "function": {"name": "read_file", "arguments": json.dumps({"path": m.group(1).strip()})}}
+
+    # search the web: "search the web for X" / "search for X" / "google X"
+    if "search" in low and ("web" in low or "google" in low or "internet" in low or "online" in low):
+        q = _re.sub(r"^.*?(?:search|google)\s+(?:the\s+)?(?:web\s+)?(?:for\s+)?", "", low).strip()
+        if not q:
+            q = t
+        return {"id": "force_web", "type": "function",
+                "function": {"name": "web_search", "arguments": json.dumps({"query": q[:200]})}}
+
+    # fetch a url
+    m = _re.search(r"https?://[^\s]+", low)
+    if m and ("fetch" in low or "open" in low or "get" in low or "visit" in low or "read" in low):
+        return {"id": "force_fetch", "type": "function",
+                "function": {"name": "web_fetch", "arguments": json.dumps({"url": m.group(0)})}}
+
+    # write a file: "write <file> with ..." / "create <file>"
+    m = _re.search(r"(?:write|create)\s+(?:a\s+)?(?:file\s+)?([^\s]+\.[a-z0-9]+)", low)
+    if m and ("with" in low or "containing" in low or "that says" in low or "content" in low):
+        return {"id": "force_write", "type": "function",
+                "function": {"name": "write_file",
+                             "arguments": json.dumps({"path": m.group(1).strip(), "content": t})}}
+
+    return None
 
 
 def chat_session():
@@ -697,7 +751,23 @@ def chat_session():
                         break
                     continue
 
-                # No tool calls -> final answer
+                # No tool calls from the model -> try the deterministic fallback
+                # so the agent still DOES the task when the request implies a tool.
+                forced = force_tool_for(user_input)
+                if forced:
+                    print(f"{colors.bright_yellow}  >> (forced) {forced['function']['name']}({forced['function']['arguments'][:120]}){colors.reset}")
+                    tool_result = execute_tool(forced["function"]["name"], json.loads(forced["function"]["arguments"]))
+                    truncated = tool_result[:500] + "..." if len(tool_result) > 500 else tool_result
+                    print(f"{colors.bright_black}  << {truncated}{colors.reset}")
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": forced["id"],
+                        "content": tool_result
+                    })
+                    # Loop again so the model can summarize the tool result.
+                    continue
+
+                # Genuinely no tool needed -> final answer
                 content = assistant_msg.get("content", "")
                 if content:
                     print(f"\n{colors.bright_cyan}Response:{colors.reset}\n{colors.white}{content}{colors.reset}")
