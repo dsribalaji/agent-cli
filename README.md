@@ -1,5 +1,8 @@
 # 🐛 WormGPT CLI — Agentic Edition
 
+[![Tests](https://github.com/dsribalaji/agent-cli/actions/workflows/test.yml/badge.svg)](https://github.com/dsribalaji/agent-cli/actions/workflows/test.yml)
+
+
 A terminal-based, tool-using AI agent that talks to any LLM through the
 [OpenRouter](https://openrouter.ai/) API. WormGPT CLI turns a chat prompt into
 an **agent loop**: the model can call tools (read files, search the web, run
